@@ -1,0 +1,75 @@
+# ChatFlow - Docker Compose
+# Solo para PostgreSQL y MinIO (Redis se instala local)
+#
+# Uso:
+#   docker-compose up -d        # Iniciar servicios
+#   docker-compose down         # Detener servicios
+#   docker-compose logs -f      # Ver logs
+#
+# Funciona igual en Ubuntu y Windows (con Docker Desktop)
+
+version: '3.8'
+
+services:
+  # PostgreSQL 16
+  postgres:
+    image: postgres:16-alpine
+    container_name: chatflow-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chatflow
+      POSTGRES_PASSWORD: chatflow123
+      POSTGRES_DB: chatflow
+    ports:
+      - "5433:5432"
+    volumes:
+      - chatflow-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chatflow -d chatflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MinIO (S3-compatible storage)
+  minio:
+    image: minio/minio
+    container_name: chatflow-minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: chatflow
+      MINIO_ROOT_PASSWORD: chatflow123
+    ports:
+      - "9100:9000"   # API
+      - "9101:9001"   # Console
+    volumes:
+      - chatflow-minio-data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # Crear buckets automaticamente al iniciar
+  minio-setup:
+    image: minio/mc
+    container_name: chatflow-minio-setup
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set myminio http://minio:9000 chatflow chatflow123;
+      mc mb myminio/chatflow-files --ignore-existing;
+      mc mb myminio/chatflow-thumbnails --ignore-existing;
+      mc anonymous set download myminio/chatflow-files;
+      mc anonymous set download myminio/chatflow-thumbnails;
+      echo 'Buckets created successfully';
+      exit 0;
+      "
+
+volumes:
+  chatflow-postgres-data:
+    name: chatflow-postgres-data
+  chatflow-minio-data:
+    name: chatflow-minio-data
